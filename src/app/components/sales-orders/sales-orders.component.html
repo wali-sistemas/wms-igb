@@ -1,21 +1,20 @@
 <igb-navbar></igb-navbar>
-
 <div class="container content">
-    <div class="row">
-        <div class="col-xs-12 col-md-6">
-            <div class="box" [routerLink]="['/sales-orders/orders-sap']">
-                <span class="icon-sap"></span>
-            </div>
-        </div>
-        <div *ngIf="selectedCompany == 'IGB'" class="col-xs-12 col-md-6">
-            <div class="box" [routerLink]="['/sales-orders/orders-modula']">
-                <span class="icon-modula"></span>
-            </div>
-        </div>
-        <div *ngIf="selectedCompany == 'IGB'" class="col-xs-12 col-md-6">
-            <div class="box" [routerLink]="['/sales-orders/orders-magnum']">
-                <span class="icon-llanta"></span>
-            </div>
-        </div>
+  <div class="row">
+    <div class="col-xs-12 col-md-6">
+      <div class="box" [routerLink]="['/sales-orders/orders-sap']">
+        <span class="icon-sap"></span>
+      </div>
     </div>
+    <div *ngIf="selectedCompany == 'IGB'" class="col-xs-12 col-md-6">
+      <div class="box" [routerLink]="['/sales-orders/orders-modula']">
+        <span class="icon-modula"></span>
+      </div>
+    </div>
+    <div *ngIf="selectedCompany == 'IGB' || selectedCompany == 'VARROC'" class="col-xs-12 col-md-6">
+      <div class="box" [routerLink]="['/sales-orders/orders-magnum']">
+        <span class="icon-llanta"></span>
+      </div>
+    </div>
+  </div>
 </div>
