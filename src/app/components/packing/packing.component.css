@@ -612,3 +612,158 @@
     max-width: 55px;
   }
 }
+
+.packing-grid {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.packing-grid:before,
+.packing-grid:after {
+  display: none;
+}
+
+.packing-box.kit-box {
+  height: auto;
+  min-height: 170px;
+  padding: 8px;
+  cursor: pointer;
+}
+
+.packing-box.kit-box:hover {
+  border-color: #da0611;
+}
+
+.packing-box.kit-box.kit-complete {
+  opacity: 1;
+  border: 1px solid #f3d5a5;
+  border-left: 4px solid #e69120;
+  background: #fffaf2;
+  cursor: default;
+}
+
+.packing-box.kit-box.kit-complete:hover {
+  box-shadow: none;
+}
+
+.packing-box.kit-box.kit-complete .photo-sm {
+  opacity: .6;
+}
+
+.packing-box.kit-box.kit-complete .kit-header__info .qty {
+  background-color: #bbb;
+}
+
+.kit-box-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 64px;
+  padding: 8px 6px;
+  margin-left: 8px;
+  background: #fff;
+  border: 1px solid #f3d5a5;
+  border-radius: 5px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.10);
+}
+
+.kit-header {
+  display: flex;
+  align-items: flex-start;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed #ddd;
+  margin-bottom: 8px;
+}
+
+.photo-sm {
+  width: 80px;
+  height: 80px;
+  object-fit: contain;
+  margin-right: 10px;
+  flex-shrink: 0;
+}
+
+.kit-header__info {
+  flex: 1;
+  min-width: 0;
+}
+
+.kit-father {
+  font-weight: 700;
+  font-size: 15px;
+  margin-bottom: 4px;
+}
+
+.kit-progress {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 10px;
+  background: #f1f1f1;
+  color: #666;
+}
+
+.kit-progress.done {
+  background: #fff3e0;
+  color: #a56818;
+}
+
+.kit-children {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-gap: 6px;
+}
+
+.kit-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 6px 8px;
+  border: 1px solid #e5e5e5;
+  border-radius: 5px;
+  font-size: 12px;
+  background: #fff;
+}
+
+.kit-child__code {
+  font-weight: 600;
+  flex: 1;
+}
+
+.kit-child.unauthorized {
+  opacity: .4;
+}
+
+.kit-table {
+  margin-bottom: 10px;
+}
+
+.kit-table td {
+  vertical-align: middle !important;
+}
+
+.kit-child.packed {
+  background: #fff;
+  border-color: #f3d5a5;
+  color: #8a8a8a;
+}
+
+.kit-child__check {
+  color: #e69120;
+  font-size: 12px;
+}
+
+.kit-child__box {
+  width: 100%;
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #a56818;
+}
+
+.kit-child__bin {
+  width: 100%;
+}

@@ -20,6 +20,29 @@ import 'rxjs/add/observable/forkJoin';
 
 declare var $: any;
 
+/** Componente (itemCode) dentro de un producto padre */
+export interface PackingChild {
+  itemCode: string;
+  picked: number;
+  packed: boolean;
+  boxNumber: any;
+  binCode: string;
+  row: Array<any>;
+}
+
+/** Producto padre (itemCodeFather) con su lista de materiales */
+export interface PackingGroup {
+  itemCodeFather: string;
+  isKit: boolean;
+  binCode: string;
+  location: string;
+  children: Array<PackingChild>;
+  totalPicked: number;
+  packedCount: number;
+  allPacked: boolean;
+  boxes: string;
+}
+
 @Component({
   templateUrl: './packing.component.html',
   styleUrls: ['./packing.component.css'],
@@ -68,7 +91,6 @@ export class PackingComponent implements OnInit {
   public disabledAutoBox: boolean = false;
   public ordersList: Array<any> = [];
   public customersList: Array<any> = [];
-  public orderItemsList: Array<any> = [];
   public specialPacking: Array<any> = [];
   public ordersByInvoice: Array<any> = [];
   public usedBoxesList: Array<PackingBox> = [];
@@ -95,9 +117,25 @@ export class PackingComponent implements OnInit {
   public orderDocResult: OrderDoc = new OrderDoc();
   public orderDocError: string = '';
   public orderDocLoading: boolean = false;
+  //Lista de ítems de la orden + lista agrupada por itemCodeFather
+  private _orderItemsList: Array<any> = [];
+  public groupedItems: Array<PackingGroup> = [];
+  //Empaque por producto padre (todos los componentes a la vez)
+  public kitFather: string = '';
+  public kitLines: Array<{ child: PackingChild, quantity: number }> = [];
+  public kitSaving: boolean = false;
 
   constructor(private _userService: UserService, private _packingService: PackingService, private _invoiceService: InvoiceService, private _printService: PrintService, private _router: Router, private _generic: GenericService, private _reportService: ReportService, private _healthchekService: HealthchekService, private _cubicService: CubicService, private _motorepuestoService: MotorepuestoService) {
     this.start();
+  }
+
+  get orderItemsList(): Array<any> {
+    return this._orderItemsList;
+  }
+
+  set orderItemsList(value: Array<any>) {
+    this._orderItemsList = value || [];
+    this.groupedItems = this.groupItems(this._orderItemsList);
   }
 
   private start() {
@@ -119,16 +157,19 @@ export class PackingComponent implements OnInit {
     this.identity = this._userService.getItentity();
     if (this.identity === null) {
       this._router.navigate(['/']);
+      return;
     }
+
+    //El schema se necesita antes de cargar ítems (agrupación por itemCodeFather)
+    this.schema = this.identity.selectedCompany;
+    this.currentUser = this.identity.username;
+
     $('#modal_quantity').on('shown.bs.modal', function () {
       $('#quantity').focus();
     });
     this.loadCustomers();
     this.listOpenJobs();
     this.isPackingComplete();
-
-    this.schema = this.identity.selectedCompany;
-    this.currentUser = this.identity.username;
   }
 
   private redirectIfSessionInvalid(error: any) {
@@ -137,6 +178,233 @@ export class PackingComponent implements OnInit {
       localStorage.removeItem('igb.selectedCompany');
       this._router.navigate(['/']);
     }
+  }
+
+  /**
+   * Agrupa las filas de la orden por itemCodeFather (row[3]).
+   * En REDPLAS el componente viene en row[7]; en otros esquemas el ítem es row[3].
+   * Índices de la fila: [0]=bin, [1]=ubicación, [2]=picked, [3]=padre, [5]=empacado, [6]=caja, [7]=componente
+   */
+  private groupItems(rows: Array<any>): Array<PackingGroup> {
+    const map: { [key: string]: PackingGroup } = {};
+    const result: Array<PackingGroup> = [];
+
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const father = row[3];
+      const childCode = (this.schema == 'REDPLAS' && row[7]) ? row[7] : row[3];
+
+      let group = map[father];
+      if (!group) {
+        group = {
+          itemCodeFather: father,
+          isKit: false,
+          binCode: row[0],
+          location: row[1],
+          children: [],
+          totalPicked: 0,
+          packedCount: 0,
+          allPacked: false,
+          boxes: ''
+        };
+        map[father] = group;
+        result.push(group);
+      }
+
+      group.children.push({
+        itemCode: childCode,
+        picked: Number(row[2]) || 0,
+        packed: Number(row[5]) > 0,
+        boxNumber: row[6],
+        binCode: row[0],
+        row: row
+      });
+    }
+
+    for (let j = 0; j < result.length; j++) {
+      const g = result[j];
+      g.isKit = g.children.length > 1 || g.children[0].itemCode !== g.itemCodeFather;
+      g.totalPicked = g.children.reduce((sum: number, c: PackingChild) => sum + c.picked, 0);
+      g.packedCount = g.children.filter((c: PackingChild) => c.packed).length;
+      g.allPacked = g.packedCount === g.children.length;
+
+      //Cajas donde quedaron los componentes (sin repetir), ej: "2" o "1, 2"
+      const boxList: Array<any> = [];
+      g.children.forEach((c: PackingChild) => {
+        if (c.packed && boxList.indexOf(c.boxNumber) === -1) {
+          boxList.push(c.boxNumber);
+        }
+      });
+      g.boxes = boxList.join(', ');
+    }
+
+    return result;
+  }
+
+  public trackByFather(index: number, group: PackingGroup) {
+    return group.itemCodeFather;
+  }
+
+  /**
+   * Selecciona el producto padre: carga todos sus componentes pendientes
+   * (picked > 0 y sin empacar) con la cantidad picked como valor por defecto.
+   */
+  public selectGroup(group: PackingGroup) {
+    this.errorMessage = '';
+    this.errorMessageModal = '';
+
+    const pending = group.children.filter(c => !c.packed && c.picked > 0);
+    if (pending.length === 0) {
+      return;
+    }
+
+    this.kitFather = group.itemCodeFather;
+    this.kitLines = pending.map(c => ({ child: c, quantity: c.picked }));
+    this.qtyBox = 0;
+    this.customersListDisabled = true;
+    $('#cantidad_kit').modal('show');
+  }
+
+  public get kitTotalQuantity(): number {
+    return this.kitLines.reduce((sum, l) => sum + (Number(l.quantity) || 0), 0);
+  }
+
+  public validateKitQuantity() {
+    if (this.kitSaving) {
+      return;
+    }
+    this.errorMessage = '';
+    this.errorMessageModal = '';
+
+    if (this.qtyBox == null || this.qtyBox < 0) {
+      this.errorMessageModal = 'Debe seleccionar la caja de destino.';
+      return;
+    }
+
+    const lines = this.kitLines.filter(l => Number(l.quantity) > 0);
+    if (lines.length === 0) {
+      this.errorMessageModal = 'Debe ingresar la cantidad de al menos un componente.';
+      return;
+    }
+
+    for (let i = 0; i < this.kitLines.length; i++) {
+      const l = this.kitLines[i];
+      if (Number(l.quantity) < 0) {
+        this.errorMessageModal = 'La cantidad de ' + l.child.itemCode + ' no puede ser negativa.';
+        return;
+      }
+      if (Number(l.quantity) > l.child.picked) {
+        this.errorMessageModal = 'La cantidad de ' + l.child.itemCode +
+          ' es superior a la cantidad solicitada (' + l.child.picked + ').';
+        return;
+      }
+    }
+
+    //Caja destino: nueva (siguiente consecutivo) o existente
+    let maxBox = 0;
+    for (let i = 0; i < this.boxes.length; i++) {
+      maxBox = Math.max(maxBox, this.boxes[i].boxNumber);
+    }
+    const boxNumber = this.qtyBox == 0 ? maxBox + 1 : Number(this.qtyBox);
+
+    const box = new PackingBox();
+    box.boxDisplayName = 'Caja #' + boxNumber;
+    box.boxNumber = boxNumber;
+    for (let i = 0; i < lines.length; i++) {
+      box.addItem(lines[i].child.itemCode, Number(lines[i].quantity));
+    }
+    this.boxes.push(box);
+
+    //El modal del kit queda abierto (botón en "Empacando…") mientras se guardan los registros.
+    //No se abre el modal de procesamiento aquí para evitar abrir/cerrar modales encima de otros.
+    this.kitSaving = true;
+    this.saveKitRecords(lines, boxNumber, 0);
+  }
+
+  /**
+   * Cierra el modal del kit y, cuando terminó de cerrarse (backdrop incluido),
+   * ejecuta la acción siguiente. Evita que la pantalla quede bloqueada.
+   */
+  private closeKitModal(afterClose: () => void) {
+    this.kitSaving = false;
+    const modal = $('#cantidad_kit');
+    if (!modal.hasClass('in')) {
+      afterClose();
+      return;
+    }
+    modal.one('hidden.bs.modal', () => {
+      this.kitLines = [];
+      this.kitFather = '';
+      afterClose();
+    });
+    modal.modal('hide');
+  }
+
+  /**
+   * Red de seguridad: si no queda ningún modal visible, elimina backdrops huérfanos.
+   */
+  private cleanupModalBackdrop() {
+    setTimeout(() => {
+      if ($('.modal.in').length === 0) {
+        $('.modal-backdrop').remove();
+        $('body').removeClass('modal-open').css('padding-right', '');
+      }
+    }, 600);
+  }
+
+  /**
+   * Crea los packing records uno tras otro (secuencial) para que todos
+   * usen el idPackingList devuelto por el primer registro.
+   */
+  private saveKitRecords(lines: Array<{ child: PackingChild, quantity: number }>, boxNumber: number, index: number) {
+    if (index >= lines.length) {
+      this.closeKitModal(() => this.showAllItems());
+      return;
+    }
+
+    const line = lines[index];
+    const packingRecord = new PackingRecord();
+    packingRecord.idPackingList = this.idPackingList;
+    packingRecord.binCode = line.child.binCode;
+    packingRecord.itemCode = line.child.itemCode;
+    packingRecord.itemCodeFather = this.kitFather;
+    packingRecord.itemName = this.itemName;
+    packingRecord.quantity = Number(line.quantity);
+    packingRecord.boxNumber = boxNumber;
+    packingRecord.customerId = this.selectedCustomer;
+    packingRecord.orderNumber = this.selectedOrder;
+    packingRecord.employee = this.identity.username;
+    packingRecord.idPackingOrder = this.idPackingOrder;
+
+    this._packingService.createPackingRecord(packingRecord).subscribe(
+      response => {
+        if (response.code === 0) {
+          this.idPackingList = response.content.idPackingList;
+          this.saveKitRecords(lines, boxNumber, index + 1);
+        } else {
+          const message = 'Error empacando ' + line.child.itemCode + ': ' + response.content;
+          this.closeKitModal(() => {
+            if (response.code == -2) {
+              $('#clean_confirmation').modal({ backdrop: 'static', keyboard: false, show: true });
+              this.errorMessage = message;
+            } else {
+              this.showAllItems();
+              //showAllItems limpia errorMessage al iniciar, por eso se asigna después
+              this.errorMessage = message;
+            }
+          });
+        }
+      },
+      error => {
+        console.error('Ocurrio un error creando el packing record del kit.', error);
+        const message = 'Lo sentimos. Se produjo un error empacando ' + line.child.itemCode + '.';
+        this.closeKitModal(() => {
+          this.showAllItems();
+          this.errorMessage = message;
+          this.redirectIfSessionInvalid(error);
+        });
+      }
+    );
   }
 
   public onOrderBlur() {
@@ -260,10 +528,12 @@ export class PackingComponent implements OnInit {
         if (response.content.length > 0) {
           this.customersListDisabled = true;
           const firstRecord = response.content[0];
-          this.selectedOrder = firstRecord[2];
+          this.selectedOrder = Number(firstRecord[2]);
           this.selectedCustomer = firstRecord[3];
-          this.idPackingList = firstRecord[1];
-          this.idPackingOrder = firstRecord[6];
+          this.idPackingList = Number(firstRecord[1]);
+          //No se toma idPackingOrder del registro (la posición [6] puede traer el itemCode).
+          //Se resuelve desde la lista de órdenes del cliente en loadCustomerOrders.
+          this.idPackingOrder = 0;
           for (let i = 0; i < response.content.length; i++) {
             const record = response.content[i];
             if (this.boxes.length < record[12]) {
@@ -275,9 +545,9 @@ export class PackingComponent implements OnInit {
               this.boxes.push(box);
             }
           }
-          this.loadCustomerOrders();
+          //Al cargar las órdenes se obtiene el idPackingOrder real y se muestran los ítems
+          this.loadCustomerOrders(true);
         }
-        this.showAllItems();
       },
       error => {
         console.error('Ocurrio un error procesando ítems para packing.', error);
@@ -297,12 +567,19 @@ export class PackingComponent implements OnInit {
     );
   }
 
-  public loadCustomerOrders() {
+  /**
+   * @param resumeOpenJob true cuando se retoma un packing abierto: después de cargar
+   * las órdenes se resuelve el idPackingOrder de la orden seleccionada y se muestran sus ítems.
+   */
+  public loadCustomerOrders(resumeOpenJob: boolean = false) {
     this.errorMessage = '';
     this.exitMessage = '';
     this._packingService.listCustomerOrders(this.selectedCustomer).subscribe(
       response => {
-        this.ordersList = response.content;
+        this.ordersList = response.content || [];
+        if (resumeOpenJob) {
+          this.setIdPackingOrder();
+        }
       },
       error => {
         console.error('ocurrio un error al consultar las ordenes del cliente. ', error);
@@ -445,9 +722,10 @@ export class PackingComponent implements OnInit {
   }
 
   public setIdPackingOrder() {
+    this.idPackingOrder = 0;
     for (let i = 0; i < this.ordersList.length; i++) {
       if (this.ordersList[i][1] == this.selectedOrder) {
-        this.idPackingOrder = this.ordersList[i][0];
+        this.idPackingOrder = Number(this.ordersList[i][0]);
         break;
       }
     }
@@ -457,8 +735,14 @@ export class PackingComponent implements OnInit {
   public showAllItems() {
     this.errorMessage = '';
 
-    // Validar antes de mostrar el modal
-    if (this.idPackingOrder <= 0 || this.selectedOrder <= 0) {
+    const idPackingOrder = Number(this.idPackingOrder);
+    const selectedOrder = Number(this.selectedOrder);
+
+    // Validar antes de mostrar el modal (evita llamar el servicio con valores no numéricos, ej. un itemCode)
+    if (isNaN(idPackingOrder) || isNaN(selectedOrder) || idPackingOrder <= 0 || selectedOrder <= 0) {
+      if (selectedOrder > 0) {
+        console.warn('idPackingOrder inválido para la orden', selectedOrder, ':', this.idPackingOrder);
+      }
       return;
     }
 
@@ -473,13 +757,17 @@ export class PackingComponent implements OnInit {
 
     // Consultar artículos de la orden
     this._packingService.listOrderItems(this.idPackingOrder, this.selectedOrder).finally(
-      () => { $('#modal_transfer_process').modal('hide'); }).subscribe(
+      () => {
+        $('#modal_transfer_process').modal('hide');
+        this.cleanupModalBackdrop();
+      }).subscribe(
         response => {
           if (response.code === 0) {
             this.exitMessage = response.content;
             this.start();
             this.loadCustomers();
           } else if (response.code === 1) {
+            // El setter de orderItemsList agrupa automáticamente por itemCodeFather
             this.orderItemsList = response.content;
             // Actualizar listado de cajas utilizadas
             this.getUsedBoxesList();
